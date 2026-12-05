@@ -5,7 +5,11 @@
 //   term       := unary  (('*' | '/') unary)*
 //   unary      := ('+' | '-') unary | power
 //   power      := factor ('^' unary)?        // من اليمين إلى اليسار: 2^3^2 = 2^9
-//   factor     := number | '(' expression ')'
+//   factor     := number | constant | function '(' expression ')' | '(' expression ')'
+//
+// الدوال: sqrt cbrt log ln log2 exp abs floor ceil round
+//         sin cos tan (بالدرجات) asin acos atan (الناتج بالدرجات)
+// الثوابت: pi و e
 
 #include <iostream>
 #include <string>
@@ -18,6 +22,14 @@
 #endif
 
 using namespace std;
+
+const double PI = acos(-1.0);
+
+double toRadians(double degrees) { return degrees * PI / 180.0; }
+double toDegrees(double radians) { return radians * 180.0 / PI; }
+
+// يحذف بقايا التقريب الصغيرة جدًا، فيصبح sin(180) صفرًا بدل 1.2e-16
+double cleanTiny(double value) { return fabs(value) < 1e-12 ? 0.0 : value; }
 
 class Parser
 {
@@ -133,7 +145,138 @@ private:
             return result;
         }
 
+        if (isalpha(static_cast<unsigned char>(peek())))
+        {
+            return identifier();
+        }
+
         return number();
+    }
+
+    string readName()
+    {
+        size_t start = position;
+        while (position < line.length() && isalnum(static_cast<unsigned char>(line[position])))
+        {
+            position++;
+        }
+        return line.substr(start, position - start);
+    }
+
+    double identifier()
+    {
+        size_t nameStart = position;
+        string name = readName();
+
+        if (name == "pi")
+        {
+            return PI;
+        }
+        if (name == "e")
+        {
+            return exp(1.0);
+        }
+
+        if (peek() != '(')
+        {
+            position = nameStart;
+            if (isFunction(name))
+            {
+                error("الدالة " + name + " تحتاج إلى قوسين، مثل " + name + "(9)");
+            }
+            error("اسم غير معروف '" + name + "'");
+        }
+
+        if (!isFunction(name))
+        {
+            position = nameStart;
+            error("دالة غير معروفة '" + name + "'");
+        }
+
+        size_t openPosition = position;
+        position++;
+
+        double argument = expression();
+
+        if (peek() != ')')
+        {
+            position = openPosition;
+            error("القوس '(' غير مغلق");
+        }
+        position++;
+
+        return callFunction(name, argument, nameStart);
+    }
+
+    static bool isFunction(const string& name)
+    {
+        static const char* names[] = {
+            "sqrt", "cbrt", "log", "ln", "log2", "exp", "abs", "floor", "ceil", "round",
+            "sin", "cos", "tan", "asin", "acos", "atan"
+        };
+        for (const char* known : names)
+        {
+            if (name == known)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    double callFunction(const string& name, double x, size_t nameStart)
+    {
+        // نعيد الموضع إلى بداية اسم الدالة حتى تشير رسالة الخطأ إليها
+        auto fail = [&](const string& message)
+        {
+            position = nameStart;
+            error(message);
+        };
+
+        if (name == "sqrt")
+        {
+            if (x < 0) fail("لا يوجد جذر تربيعي لعدد سالب");
+            return sqrt(x);
+        }
+        if (name == "cbrt") return cbrt(x);
+        if (name == "log")
+        {
+            if (x <= 0) fail("اللوغاريتم معرّف للأعداد الموجبة فقط");
+            return log10(x);
+        }
+        if (name == "ln")
+        {
+            if (x <= 0) fail("اللوغاريتم الطبيعي معرّف للأعداد الموجبة فقط");
+            return log(x);
+        }
+        if (name == "log2")
+        {
+            if (x <= 0) fail("اللوغاريتم معرّف للأعداد الموجبة فقط");
+            return log2(x);
+        }
+        if (name == "exp") return exp(x);
+        if (name == "abs") return fabs(x);
+        if (name == "floor") return floor(x);
+        if (name == "ceil") return ceil(x);
+        if (name == "round") return round(x);
+
+        if (name == "sin") return cleanTiny(sin(toRadians(x)));
+        if (name == "cos") return cleanTiny(cos(toRadians(x)));
+        if (name == "tan")
+        {
+            // tan غير معرّف عند 90 و 270 و ... درجة
+            if (fabs(fmod(fabs(x), 180.0) - 90.0) < 1e-9) fail("tan غير معرّف عند هذه الزاوية");
+            return cleanTiny(tan(toRadians(x)));
+        }
+        if (name == "asin" || name == "acos")
+        {
+            if (x < -1 || x > 1) fail(name + " معرّف للقيم بين -1 و 1 فقط");
+            return toDegrees(name == "asin" ? asin(x) : acos(x));
+        }
+        if (name == "atan") return toDegrees(atan(x));
+
+        fail("دالة غير معروفة '" + name + "'");
+        return 0; // لا يُنفَّذ
     }
 
     double power()
@@ -264,6 +407,9 @@ int main()
 #endif
 
     cout << "آلة حاسبة: + - * / ^ والأقواس" << endl;
+    cout << "الدوال: sqrt cbrt log ln log2 exp abs floor ceil round" << endl;
+    cout << "        sin cos tan asin acos atan (الزوايا بالدرجات)" << endl;
+    cout << "الثوابت: pi e" << endl;
     cout << "اكتب 'خروج' أو 'exit' أو اترك السطر فارغًا للإنهاء" << endl;
 
     string line;
@@ -298,6 +444,7 @@ int main()
                 result = 0.0; // تجنّب طباعة -0
             }
 
+            cout.precision(12);
             cout << "الناتج = " << result << endl;
         }
         catch (const exception& ex)
